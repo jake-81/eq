@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>화학 평형 시뮬레이션</title>
+    <style>
+        body { font-family: 'Pretendard', sans-serif; display: flex; flex-direction: column; align-items: center; background: #f0f2f5; color: #222; margin: 0; padding: 20px; }
+        #sim-container { background: white; padding: 30px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); margin-top: 20px; text-align: center; }
+        canvas { border: 3px solid #333; background: #fff; border-radius: 10px; transition: width 0.5s, height 0.5s; }
+        .controls { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; width: 450px; margin-top: 20px; }
+        button { padding: 15px; font-size: 15px; cursor: pointer; border: none; border-radius: 8px; background: #4a90e2; color: white; transition: 0.3s; font-weight: bold; }
+        button:hover { background: #2c6cb5; transform: translateY(-2px); }
+        button.temp-btn { background: #e67e22; } 
+        button.press-btn { background: #27ae60; }
+        button.pause-btn { background: #f1c40f; color: #333; }
+        button.reset { background: #6c757d; }
+        .timer-display { margin-top: 10px; font-weight: bold; color: #2c3e50; font-size: 1.2em; border-top: 1px solid #eee; padding-top: 10px; min-height: 1.5em; }
+    </style>
+</head>
+<body>
+
+    <h2>2NO₂(g) ⇌ N₂O₄(g) 화학 평형 (정반응은 발열 반응)</h2>
+    
+    <div id="sim-container">
+        <canvas id="simCanvas" width="400" height="250"></canvas>
+        <div class="timer-display" id="timer">실험 버튼을 눌러주세요</div>
+    </div>
+
+    <div class="controls">
+        <button onclick="runExperiment('CASE1')">1. NO₂ 주입</button>
+        <button onclick="runExperiment('CASE2')">2. N₂O₄ 주입</button>
+        <button class="temp-btn" onclick="runExperiment('TEMP')">3. 온도 변화</button>
+        <button class="press-btn" onclick="runExperiment('PRESS')">4. 부피 변화</button>
+        <button class="pause-btn" id="pauseBtn" onclick="togglePause()">일시 정지</button>
+        <button class="reset" onclick="resetSim()">실험 초기화</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        const timerEl = document.getElementById('timer');
+        const pauseBtn = document.getElementById('pauseBtn');
+        
+        let particles = [];
+        let startTime = 0;
+        let pausedTime = 0;
+        let currentMode = null;
+        let isSimulating = false;
+        let isPaused = false;
+        let hasReachedEquilibrium = false;
+        
+        const delayTime = 5;    // 반응 시작 전 대기 시간 (5초)
+        const targetTime = 15;   // 실제 반응 진행 시간 (15초)
+
+        class Molecule {
+            constructor(type, x, y) {
+                this.type = type;
+                this.x = x || Math.random() * (canvas.width - 80) + 40;
+                this.y = y || Math.random() * (canvas.height - 80) + 40;
+                this.vx = (Math.random() - 0.5) * 1.5;
+                this.vy = (Math.random() - 0.5) * 1.5;
+                this.angle = Math.random() * Math.PI * 2;
+                this.rotation = (Math.random() - 0.5) * 0.03;
+            }
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                if (this.type === 'NO2') {
+                    ctx.fillStyle = "#A52A2A"; this.drawAtom(0, 0, 7);
+                    ctx.fillStyle = "#FF4500"; this.drawAtom(-8, 6, 6); this.drawAtom(8, 6, 6);
+                } else {
+                    ctx.fillStyle = "rgba(180, 180, 180, 0.7)"; ctx.strokeStyle = "#555";
+                    this.drawAtom(-6, 0, 7); this.drawAtom(6, 0, 7);
+                    this.drawAtom(-14, -10, 6); this.drawAtom(-14, 10, 6);
+                    this.drawAtom(14, -10, 6); this.drawAtom(14, 10, 6);
+                }
+                ctx.restore();
+            }
+            drawAtom(x, y, r) {
+                ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            }
+            update() {
+                if (isPaused) return; 
+                this.x += this.vx; this.y += this.vy; this.angle += this.rotation;
+                if (this.x < 20 || this.x > canvas.width - 20) this.vx *= -1;
+                if (this.y < 20 || this.y > canvas.height - 20) this.vy *= -1;
+            }
+        }
+
+        function runExperiment(mode) {
+            currentMode = mode;
+            startTime = Date.now();
+            isSimulating = true;
+            isPaused = false;
+            hasReachedEquilibrium = false;
+            pauseBtn.innerText = "일시 정지";
+            timerEl.innerText = "반응 준비 중 (5초 후 시작)...";
+
+            if (mode === 'PRESS') {
+                canvas.width = 660;
+                canvas.height = 412;
+            } else {
+                canvas.width = 400;
+                canvas.height = 250;
+            }
+
+            particles = [];
+            if (mode === 'CASE1') {
+                for(let i=0; i<16; i++) particles.push(new Molecule('NO2'));
+            } else if (mode === 'CASE2') {
+                for(let i=0; i<8; i++) particles.push(new Molecule('N2O4'));
+            } else if (mode === 'TEMP' || mode === 'PRESS') {
+                for(let i=0; i<8; i++) particles.push(new Molecule('NO2'));
+                for(let i=0; i<4; i++) particles.push(new Molecule('N2O4'));
+            }
+        }
+
+        function togglePause() {
+            if (!isSimulating && !hasReachedEquilibrium) return;
+            
+            isPaused = !isPaused;
+            if (isPaused) {
+                pauseBtn.innerText = "다시 시작";
+                pausedTime = Date.now();
+                timerEl.innerText = "일시 정지됨";
+            } else {
+                pauseBtn.innerText = "일시 정지";
+                startTime += (Date.now() - pausedTime); // 멈췄던 시간만큼 보정
+                
+                if (hasReachedEquilibrium) {
+                    timerEl.innerText = "평형 도달 (정지 후 관찰 가능)";
+                } else {
+                    let elapsed = (Date.now() - startTime) / 1000;
+                    if (elapsed < delayTime) {
+                        timerEl.innerText = "반응 준비 중 (5초 후 시작)...";
+                    } else {
+                        timerEl.innerText = "반응 진행 중...";
+                    }
+                }
+            }
+        }
+
+        function handleLogic() {
+            if (isPaused || hasReachedEquilibrium) return; 
+            if (!isSimulating) return;
+            
+            let elapsed = (Date.now() - startTime) / 1000;
+            
+            // 1. 5초 전: 대기 상태 (분자 이동만 하고 화학 반응은 안 함)
+            if (elapsed < delayTime) {
+                timerEl.innerText = "반응 준비 중 (5초 후 시작)...";
+                return; 
+            }
+            
+            // 2. 5초 후 ~ 20초 전: 반응 진행 상태
+            let reactionElapsed = elapsed - delayTime; 
+            if (reactionElapsed < targetTime) {
+                timerEl.innerText = "반응 진행 중...";
+                
+                if (Math.random() < 0.012) { 
+                    let no2Count = particles.filter(p => p.type === 'NO2').length;
+                    let n2o4Count = particles.filter(p => p.type === 'N2O4').length;
+
+                    if (currentMode === 'CASE1' || currentMode === 'CASE2') {
+                        if (no2Count > 8) {
+                            let idx1 = particles.findIndex(p => p.type === 'NO2');
+                            particles.splice(idx1, 1);
+                            let idx2 = particles.findIndex(p => p.type === 'NO2');
+                            if(idx2 !== -1) particles[idx2].type = 'N2O4';
+                        } else if (n2o4Count > 4) {
+                            let idx = particles.findIndex(p => p.type === 'N2O4');
+                            if(idx !== -1) { particles[idx].type = 'NO2'; particles.push(new Molecule('NO2')); }
+                        }
+                    } else if (currentMode === 'TEMP') {
+                        if (no2Count > 4) {
+                            let idx1 = particles.findIndex(p => p.type === 'NO2');
+                            particles.splice(idx1, 1);
+                            let idx2 = particles.findIndex(p => p.type === 'NO2');
+                            if(idx2 !== -1) particles[idx2].type = 'N2O4';
+                        }
+                    } else if (currentMode === 'PRESS') {
+                        if (n2o4Count > 2) {
+                            let idx = particles.findIndex(p => p.type === 'N2O4');
+                            if(idx !== -1) { 
+                                particles[idx].type = 'NO2'; 
+                                particles.push(new Molecule('NO2', particles[idx].x+20, particles[idx].y+20)); 
+                            }
+                        }
+                    }
+                }
+            } 
+            // 3. 20초 이후: 평형 상태 도달
+            else {
+                hasReachedEquilibrium = true;
+                timerEl.innerText = "평형 도달 (정지 후 관찰 가능)";
+                setFinalState();
+            }
+        }
+
+        function setFinalState() {
+            let no2, n2o4;
+            if (currentMode === 'CASE1' || currentMode === 'CASE2') { no2 = 8; n2o4 = 4; }
+            else if (currentMode === 'TEMP') { no2 = 4; n2o4 = 6; }
+            else if (currentMode === 'PRESS') { no2 = 12; n2o4 = 2; }
+            
+            let currentNo2 = particles.filter(p => p.type === 'NO2');
+            let currentN2o4 = particles.filter(p => p.type === 'N2O4');
+
+            particles = [];
+            for(let i=0; i<no2; i++) {
+                let old = currentNo2[i];
+                particles.push(new Molecule('NO2', old ? old.x : null, old ? old.y : null));
+            }
+            for(let i=0; i<n2o4; i++) {
+                let old = currentN2o4[i];
+                particles.push(new Molecule('N2O4', old ? old.x : null, old ? old.y : null));
+            }
+        }
+
+        function resetSim() { 
+            canvas.width = 400; 
+            canvas.height = 250;
+            particles = []; 
+            isSimulating = false; 
+            isPaused = false;
+            hasReachedEquilibrium = false;
+            pauseBtn.innerText = "일시 정지";
+            timerEl.innerText = "실험 버튼을 눌러주세요"; 
+        }
+
+        function animate() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.strokeStyle = "#333"; ctx.lineWidth = 3; ctx.strokeRect(0, 0, canvas.width, canvas.height);
+            particles.forEach(p => { 
+                p.update(); 
+                p.draw(); 
+            });
+            handleLogic();
+            requestAnimationFrame(animate);
+        }
+        animate();
+    </script>
+</body>
+</html>
